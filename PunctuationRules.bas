@@ -1,3 +1,4 @@
+Attribute VB_Name = "PunctuationRules"
 Option Explicit
 
 Public Sub ApplyPunctuationRules()
@@ -8,13 +9,13 @@ Public Sub ApplyPunctuationRules()
     Dim totalParas As Long
 
     Set doc = ActiveDocument
-    totalParas = doc.Paragraphs.Count
+    totalParas = doc.Paragraphs.count
     fixCount = 0
     listCount = 0
 
     i = 1
     Do While i <= totalParas
-        If IsWordListParagraph(doc.Paragraphs(i)) Then
+        If IsCustomListParagraph(doc.Paragraphs(i)) Then
             listCount = listCount + 1
             ProcessListBlock doc, i, fixCount
         Else
@@ -23,7 +24,7 @@ Public Sub ApplyPunctuationRules()
     Loop
 
     If listCount = 0 Then
-        MsgBox "No Word lists found.", vbInformation, "PunctuationRules"
+        MsgBox "No supported lists found.", vbInformation, "PunctuationRules"
         Exit Sub
     End If
 
@@ -61,8 +62,8 @@ Private Function FindListBlockEnd(ByVal doc As Document, ByVal startIndex As Lon
 
     FindListBlockEnd = startIndex
 
-    For i = startIndex + 1 To doc.Paragraphs.Count
-        If Not IsWordListParagraph(doc.Paragraphs(i)) Then Exit For
+    For i = startIndex + 1 To doc.Paragraphs.count
+        If Not IsCustomListParagraph(doc.Paragraphs(i)) Then Exit For
         FindListBlockEnd = i
     Next i
 End Function
@@ -71,9 +72,10 @@ Private Function NormalizeParagraphEnding(ByVal para As Paragraph, ByVal needCha
     Dim rng As Range
     Dim textWithoutMark As String
     Dim trimmedText As String
-    Dim punctLen As Long
-    Dim endRng As Range
     Dim cleanText As String
+    Dim prefix As String
+    Dim bodyText As String
+    Dim i As Long
 
     Set rng = para.Range.Duplicate
     rng.End = rng.End - 1
@@ -86,14 +88,38 @@ Private Function NormalizeParagraphEnding(ByVal para As Paragraph, ByVal needCha
         Exit Function
     End If
 
-    cleanText = RemoveTrailingSpacesAndPunctuation(textWithoutMark)
+    If Left$(trimmedText, 2) = "- " Then
+        prefix = "- "
+        bodyText = Mid$(trimmedText, 3)
 
-    If cleanText & needChar = textWithoutMark Then
+    Else
+        i = 1
+        Do While i <= Len(trimmedText) And Mid$(trimmedText, i, 1) Like "[0-9]"
+            i = i + 1
+        Loop
+
+        If i > 1 And i <= Len(trimmedText) Then
+            If Mid$(trimmedText, i, 1) = ")" Then
+                prefix = Left$(trimmedText, i) & " "
+                bodyText = Mid$(trimmedText, i + 2)
+            Else
+                NormalizeParagraphEnding = False
+                Exit Function
+            End If
+        Else
+            NormalizeParagraphEnding = False
+            Exit Function
+        End If
+    End If
+
+    cleanText = RemoveTrailingSpacesAndPunctuation(bodyText)
+
+    If prefix & cleanText & needChar = trimmedText Then
         NormalizeParagraphEnding = False
         Exit Function
     End If
 
-    rng.Text = cleanText & needChar
+    rng.Text = prefix & cleanText & needChar
     NormalizeParagraphEnding = True
 End Function
 
@@ -145,34 +171,42 @@ Private Sub RemoveLeadingSpacesAndTabs(ByVal para As Paragraph)
     End If
 End Sub
 
-Private Function GetTrailingPunctuationLength(ByVal s As String) As Long
+Private Function IsCustomListParagraph(ByVal para As Paragraph) As Boolean
+    IsCustomListParagraph = IsDashListParagraph(para) Or IsNumberedBracketListParagraph(para)
+End Function
+
+Private Function IsDashListParagraph(ByVal para As Paragraph) As Boolean
+    Dim txt As String
+
+    txt = para.Range.Duplicate.Text
+    txt = Replace(txt, vbCr, "")
+    txt = LTrim$(txt)
+
+    IsDashListParagraph = (Left$(txt, 2) = "- ")
+End Function
+
+Private Function IsNumberedBracketListParagraph(ByVal para As Paragraph) As Boolean
+    Dim txt As String
     Dim i As Long
-    Dim ch As String
 
-    i = Len(s)
-    Do While i > 0
-        ch = Mid$(s, i, 1)
-        If ch = "." Or ch = ";" Or ch = "," Or ch = ":" Or ch = "!" Or ch = "?" Then
-            GetTrailingPunctuationLength = GetTrailingPunctuationLength + 1
-            i = i - 1
-        ElseIf ch = " " Or ch = vbTab Then
-            i = i - 1
-        Else
-            Exit Do
-        End If
+    txt = para.Range.Duplicate.Text
+    txt = Replace(txt, vbCr, "")
+    txt = LTrim$(txt)
+
+    i = 1
+    Do While i <= Len(txt) And Mid$(txt, i, 1) Like "[0-9]"
+        i = i + 1
     Loop
-End Function
 
-Private Function IsWordListParagraph(ByVal para As Paragraph) As Boolean
-    IsWordListParagraph = (para.Range.ListFormat.ListType <> wdListNoNumbering)
-End Function
-
-Private Function GetListLevel(ByVal para As Paragraph) As Long
-    On Error Resume Next
-    GetListLevel = para.Range.ListFormat.ListLevelNumber
-    If Err.Number <> 0 Then
-        GetListLevel = 1
-        Err.Clear
+    If i > 1 And i <= Len(txt) Then
+        If Mid$(txt, i, 1) = ")" Then
+            If i < Len(txt) And Mid$(txt, i + 1, 1) = " " Then
+                IsNumberedBracketListParagraph = True
+                Exit Function
+            End If
+        End If
     End If
-    On Error GoTo 0
+
+    IsNumberedBracketListParagraph = False
 End Function
+
